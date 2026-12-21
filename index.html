@@ -200,12 +200,17 @@
   <div class="card">
     <h2>طريقة الحساب</h2>
     <select id="method" onchange="setMethod(this.value)"></select>
-    <div class="muted small">تُختار تلقائيًا حسب دولة المدينة، ويمكنك تغييرها.</div>
+    <div class="muted small">تُختار تلقائيًا حسب دولة المدينة، ويمكنك تغييرها. ولا يغيّر التطبيق «مخصص» وحده إذا انتقلت.</div>
+    <div id="customBox"></div>
     <hr>
     <div style="font-weight:600">وقت العصر</div>
     <div class="chips" id="madhab"></div>
   </div>
 
+  <div class="card" id="compareCard"></div>
+  <div class="card" id="adjCard"></div>
+  <div class="card" id="extrasCard"></div>
+  <div class="card" id="highLatCard"></div>
   <div class="card">
     <div class="switch"><div class="txt"><h2 style="margin:0">تنبيهات الصلاة</h2></div>
       <input type="checkbox" id="alertsOn" onchange="S.alertsOn=this.checked;save();renderSettings();render()"></div>
@@ -298,6 +303,8 @@
 <script>
 /* ===================== الإعدادات المحفوظة ===================== */
 const DEF = {city:null, method:"UmmAlQura", hanafi:false, alertsOn:true, autoCity:true, country:null,
+  fajrAngle:18.5, ishaMode:"min", ishaMin:90, ishaAngle:17, ramadan120:true,
+  adj:{fajr:0,sunrise:0,dhuhr:0,asr:0,maghrib:0,isha:0}, highLat:"middle", showExtras:false, duhaMin:0,
   prayers:["fajr","dhuhr","asr","maghrib","isha"], pre:[10], atTime:true};
 let S = Object.assign({}, DEF, JSON.parse(localStorage.getItem("sakina") || "{}"));
 function save(){ localStorage.setItem("sakina", JSON.stringify(S)); }
@@ -306,7 +313,8 @@ const METHODS = [
   ["UmmAlQura","أم القرى (السعودية)"],["MuslimWorldLeague","رابطة العالم الإسلامي"],
   ["Egyptian","الهيئة المصرية العامة للمساحة"],["Karachi","جامعة العلوم الإسلامية بكراتشي"],
   ["Singapore","إندونيسيا وماليزيا وسنغافورة"],["Dubai","الإمارات"],["Qatar","قطر"],["Kuwait","الكويت"],
-  ["NorthAmerica","أمريكا الشمالية (ISNA)"],["MoonsightingCommittee","لجنة رؤية الهلال"]];
+  ["NorthAmerica","أمريكا الشمالية (ISNA)"],["MoonsightingCommittee","لجنة رؤية الهلال"],
+  ["Custom","مخصص: أختار زاوية الفجر والعشاء بنفسي"]];
 function methodForCountry(cc){
   cc=(cc||"").toLowerCase();
   if(["sa","ye","bh","om"].includes(cc))return"UmmAlQura";
@@ -334,19 +342,63 @@ function isRamadanIn(date, zone){
   try{ return parseInt(new Intl.DateTimeFormat("en-u-ca-islamic-umalqura",{month:"numeric",timeZone:zone}).format(date),10)===9; }catch(e){return false}
 }
 // مواقيت أي نقطة في العالم
-function pointTimes(lat, lng, zone, method, hanafi, offset){
-  const {y,m,d,wd} = ymdIn(zone, offset||0);
-  const params = adhan.CalculationMethod[method] ? adhan.CalculationMethod[method]() : adhan.CalculationMethod.MuslimWorldLeague();
+function buildParams(method, hanafi, user){
+  let params;
+  if(method==="Custom" && user){
+    params = adhan.CalculationMethod.Other();
+    params.fajrAngle = +S.fajrAngle;
+    if(S.ishaMode==="angle"){ params.ishaAngle = +S.ishaAngle; params.ishaInterval = 0; }
+    else { params.ishaAngle = 0; params.ishaInterval = +S.ishaMin; }
+  } else params = adhan.CalculationMethod[method] ? adhan.CalculationMethod[method]() : adhan.CalculationMethod.MuslimWorldLeague();
   params.madhab = hanafi ? adhan.Madhab.Hanafi : adhan.Madhab.Shafi;
+  if(user){
+    params.highLatitudeRule = {seventh:adhan.HighLatitudeRule.SeventhOfTheNight, twilight:adhan.HighLatitudeRule.TwilightAngle}[S.highLat] || adhan.HighLatitudeRule.MiddleOfTheNight;
+    for(const k of ORDER) params.adjustments[k] = +(S.adj[k]||0);
+  }
+  return params;
+}
+function pointTimes(lat, lng, zone, method, hanafi, offset, user){
+  const {y,m,d,wd} = ymdIn(zone, offset||0);
+  const params = buildParams(method, hanafi, user);
   const pt = new adhan.PrayerTimes(new adhan.Coordinates(lat, lng), new Date(y, m-1, d), params);
   let isha = pt.isha;
-  if(method==="UmmAlQura" && isRamadanIn(pt.dhuhr, zone)) isha = new Date(pt.maghrib.getTime() + 120*60000);
+  const ramadanRule = method==="UmmAlQura" || (method==="Custom" && user && S.ishaMode==="min" && S.ramadan120);
+  if(ramadanRule && isRamadanIn(pt.dhuhr, zone)) isha = new Date(pt.isha.getTime() + 30*60000);
   const t = {fajr:pt.fajr,sunrise:pt.sunrise,dhuhr:pt.dhuhr,asr:pt.asr,maghrib:pt.maghrib,isha};
   return ORDER.map(k => ({key:k, name:(k==="dhuhr"&&wd==="Fri")?"الجمعة":NAMES[k], time:t[k]}));
 }
 function dayTimes(offset){
   if(!S.city) return [];
-  return pointTimes(S.city.lat, S.city.lng, tz(), S.method, S.hanafi, offset);
+  return pointTimes(S.city.lat, S.city.lng, tz(), S.method, S.hanafi, offset, true);
+}
+// ارتفاع الشمس (درجات) لحساب الضحى
+function sunAlt(t, lat, lng){
+  const n = t/86400000 + 2440587.5 - 2451545.0, R=Math.PI/180;
+  const L=((280.460+0.9856474*n)%360+360)%360*R, g=((357.528+0.9856003*n)%360+360)%360*R;
+  const lam=L+(1.915*Math.sin(g)+0.020*Math.sin(2*g))*R, eps=(23.439-0.0000004*n)*R;
+  const dec=Math.asin(Math.sin(eps)*Math.sin(lam)), ra=Math.atan2(Math.cos(eps)*Math.sin(lam),Math.cos(lam));
+  const gmst=((18.697374558+24.06570982441908*n)%24+24)%24, ha=(gmst*15+lng)*R-ra, la=lat*R;
+  return Math.asin(Math.sin(la)*Math.sin(dec)+Math.cos(la)*Math.cos(dec)*Math.cos(ha))/R;
+}
+function extraTimes(){
+  if(!S.city) return [];
+  const t=dayTimes(0), tm=dayTimes(1); if(t.length<6||!tm.length) return [];
+  const sr=+t[1].time, dh=+t[2].time; let duha;
+  if(S.duhaMin>0) duha = sr + S.duhaMin*60000;
+  else { let lo=sr, hi=dh; if(sunAlt(hi,S.city.lat,S.city.lng)<4.5) duha=sr+15*60000; else { for(let i=0;i<30;i++){ const mid=(lo+hi)/2; if(sunAlt(mid,S.city.lat,S.city.lng)<4.5) lo=mid; else hi=mid; } duha=hi; } }
+  const mg=+t[4].time, night=+tm[0].time-mg;
+  return [["duha","الضحى",duha],["third1","ثلث الليل الأول",mg+night/3],["midnight","منتصف الليل",mg+night/2],["third2","الثلث الأخير",mg+night*2/3]]
+    .map(([key,name,ms])=>({key,name,time:new Date(ms)}));
+}
+function todayAt(params){
+  const {y,m,d}=ymdIn(tz(),0);
+  return new adhan.PrayerTimes(new adhan.Coordinates(S.city.lat,S.city.lng), new Date(y,m-1,d), params);
+}
+function fajrWithAngle(a){ const p=adhan.CalculationMethod.Other(); p.fajrAngle=a; p.ishaInterval=90; return todayAt(p).fajr; }
+function ishaWith(a, min){ const p=adhan.CalculationMethod.Other(); p.fajrAngle=18; if(a){p.ishaAngle=a;p.ishaInterval=0;} else p.ishaInterval=min; return todayAt(p).isha; }
+function methodShort(){
+  if(S.method!=="Custom") return (METHODS.find(m=>m[0]===S.method)||["",S.method])[1];
+  return `مخصص: الفجر ${arN(S.fajrAngle)}° — العشاء ` + (S.ishaMode==="angle" ? `${arN(S.ishaAngle)}°` : `${arN(S.ishaMin)} دقيقة بعد المغرب`);
 }
 function nextPrayer(now){
   return [...dayTimes(0),...dayTimes(1)].filter(r=>r.key!=="sunrise").find(r=>r.time>now) || null;
@@ -384,7 +436,11 @@ function render(){
       <button class="bell ${on?"on":""}" onclick="toggleBell('${r.key}')" aria-label="تنبيه ${r.name}">${BELL}</button></div>`;
   }).join("");
   renderLinks();
-  $("methodLine").textContent = (METHODS.find(m=>m[0]===S.method)||["",S.method])[1] + (S.hanafi?" — العصر حنفي":"");
+  $("methodLine").textContent = methodShort() + (S.hanafi?" — العصر حنفي":"");
+  if(S.showExtras){
+    $("list").innerHTML += `<div style="border-top:1px solid #DDD5C3;margin-top:6px;padding-top:4px">` + extraTimes().map(r=>
+      `<div class="row" style="color:#6B7A72"><div class="n" style="font-size:22px">${r.name}</div><div class="t" style="font-size:22px">${fmtTime(r.time)}</div><div style="width:42px"></div></div>`).join("") + `</div>`;
+  }
   tickCount();
 }
 function tickCount(){
@@ -469,6 +525,7 @@ window.addEventListener("popstate", ()=>{
 
 function renderSettings(){
   renderLinkSettings();
+  renderCalcCards();
   $("sCity").textContent = S.city ? S.city.name : "لم تُختر مدينة بعد";
   $("sTz").textContent = S.city ? "المنطقة الزمنية: " + S.city.tz : "";
   $("method").innerHTML = METHODS.map(([k,v])=>`<option value="${k}" ${k===S.method?"selected":""}>${v}</option>`).join("");
@@ -479,7 +536,47 @@ function renderSettings(){
   $("pre").innerHTML = opts.map(m=>`<button class="chip ${S.pre.includes(m)?"sel":""}" onclick="togglePre(${m})">${m.toLocaleString("ar-u-nu-arab")}</button>`).join("");
   $("prayers").innerHTML = ORDER.map(k=>`<button class="chip ${S.prayers.includes(k)?"sel":""}" onclick="togglePrayer('${k}')">${NAMES[k]}</button>`).join("");
 }
-function setMethod(v){ S.method=v; save(); }
+function setMethod(v){ S.method=v; save(); renderSettings(); }
+function setS(k,v){ S[k]=v; save(); renderSettings(); }
+function renderCalcCards(){
+  const chip=(sel,label,js)=>`<button class="chip ${sel?"sel":""}" onclick="${js}">${label}</button>`;
+  // مخصص
+  $("customBox").innerHTML = S.method!=="Custom" ? "" : `<div style="background:#F3EFE4;border-radius:14px;padding:12px;margin-top:10px">
+    <b>الفجر: زاوية الشفق ${arN(S.fajrAngle)}°</b><div class="muted small">كلما صغرت الزاوية تأخر الفجر. أم القرى ١٨٫٥°.</div>
+    <div class="chips">${[14,15,16,17,18,18.5,19.5].map(v=>chip(S.fajrAngle==v,arN(v)+"°",`setS('fajrAngle',${v})`)).join("")}</div>
+    <input type="range" min="10" max="20" step="0.5" value="${S.fajrAngle}" style="width:100%;accent-color:#1B5E4B" onchange="setS('fajrAngle',+this.value)">
+    <hr><b>العشاء</b><div class="chips">${chip(S.ishaMode==="min","دقائق بعد المغرب","setS('ishaMode','min')")}${chip(S.ishaMode==="angle","زاوية الشفق","setS('ishaMode','angle')")}</div>
+    ${S.ishaMode==="min" ? `<div class="chips">${[60,75,80,90,100,120].map(v=>chip(S.ishaMin==v,arN(v),`setS('ishaMin',${v})`)).join("")}</div>
+      <div class="switch"><div class="txt small">في رمضان: نصف ساعة زيادة (كأم القرى ١٢٠ دقيقة)</div><input type="checkbox" ${S.ramadan120?"checked":""} onchange="setS('ramadan120',this.checked)"></div>`
+    : `<div class="chips">${[14,15,16,17,18].map(v=>chip(S.ishaAngle==v,arN(v)+"°",`setS('ishaAngle',${v})`)).join("")}</div>`}</div>`;
+  // المقارنة
+  if(S.city){
+    const t=dayTimes(0), fN=+t[0].time, iN=+t[5].time;
+    const row=(label,d,base)=>{ const df=Math.round((d-base)/60000);
+      return `<div class="trRow"><div style="flex:1;font-size:20px">${label}</div><div style="font-size:20px;color:var(--green-dark)">${fmtTime(d)}</div>
+      <div style="width:72px;text-align:left;${df?"color:#999":"color:var(--gold)"}">${df===0?"المعتمد":(df>0?"+":"−")+arN(Math.abs(df))+" د"}</div></div>`; };
+    $("compareCard").innerHTML = `<h2>مقارنة الفجر والعشاء اليوم</h2><div class="muted small">الفرق بالدقائق عن الوقت المعتمد عندك الآن.</div>
+      <b style="color:var(--green)">الفجر</b>${[19.5,18.5,18,17,16,15,14].map(a=>row("زاوية "+arN(a)+"°",fajrWithAngle(a),fN)).join("")}
+      <b style="color:var(--green)">العشاء</b>${[90,120].map(m=>row(arN(m)+" دقيقة بعد المغرب",ishaWith(0,m),iN)).join("")}${[18,17,15,14].map(a=>row("زاوية "+arN(a)+"°",ishaWith(a),iN)).join("")}`;
+  } else $("compareCard").innerHTML = `<h2>مقارنة الفجر والعشاء</h2><div class="muted">اختر مدينتك أولًا.</div>`;
+  // التعديل اليدوي
+  const names={fajr:"الفجر",sunrise:"الشروق",dhuhr:"الظهر",asr:"العصر",maghrib:"المغرب",isha:"العشاء"};
+  $("adjCard").innerHTML = `<h2>تعديل يدوي بالدقائق</h2><div class="muted small">لتطابق المواقيت تقويم مسجدك: زِد أو أنقص دقائق لأي وقت.</div>` +
+    ORDER.map(k=>{ const v=S.adj[k]||0; return `<div class="trRow"><div style="flex:1;font-size:21px">${names[k]}</div>
+      <button class="btn outline" style="padding:2px 14px" onclick="adjBy('${k}',-1)">−</button>
+      <b style="width:52px;text-align:center;color:${v?"var(--gold)":"#999"}">${v?(v>0?"+":"−")+arN(Math.abs(v)):"٠"}</b>
+      <button class="btn outline" style="padding:2px 14px" onclick="adjBy('${k}',1)">+</button></div>`; }).join("") +
+    `<button class="btn outline" style="margin-top:6px" onclick="S.adj={fajr:0,sunrise:0,dhuhr:0,asr:0,maghrib:0,isha:0};save();renderSettings()">تصفير التعديلات</button>`;
+  // الأوقات الإضافية
+  $("extrasCard").innerHTML = `<div class="switch"><div class="txt"><h2 style="margin:0">أوقات إضافية</h2>
+    <div class="muted small">الضحى، وثلث الليل الأول، ومنتصف الليل، والثلث الأخير. والليل من المغرب إلى الفجر، فيتغير بزاوية الفجر.</div></div>
+    <input type="checkbox" ${S.showExtras?"checked":""} onchange="setS('showExtras',this.checked)"></div>` +
+    (S.showExtras ? `<b>بداية الضحى</b><div class="chips">${chip(S.duhaMin==0,"ارتفاع الشمس ٤٫٥°","setS('duhaMin',0)")}${[15,20].map(m=>chip(S.duhaMin==m,"بعد الشروق بـ"+arN(m)+" د",`setS('duhaMin',${m})`)).join("")}</div>` : "");
+  // خطوط العرض المرتفعة
+  $("highLatCard").innerHTML = `<h2>البلاد ذات خط العرض المرتفع</h2><div class="muted small">حين لا يغيب الشفق صيفًا (شمال أوروبا مثلًا) يُقدَّر الفجر والعشاء بإحدى هذه القواعد. لا أثر لها في بلادنا.</div>
+    <div class="chips">${[["middle","منتصف الليل"],["seventh","سُبع الليل"],["twilight","بزاوية الشفق"]].map(([k,l])=>chip(S.highLat===k,l,`setS('highLat','${k}')`)).join("")}</div>`;
+}
+function adjBy(k,d){ S.adj[k]=Math.max(-60,Math.min(60,(S.adj[k]||0)+d)); save(); renderSettings(); }
 function togglePre(m){ const i=S.pre.indexOf(m); if(i>=0)S.pre.splice(i,1); else S.pre.push(m); save(); renderSettings(); }
 function togglePrayer(k){ const i=S.prayers.indexOf(k); if(i>=0)S.prayers.splice(i,1); else S.prayers.push(k); save(); renderSettings(); }
 function addCustom(){ const n=parseInt($("custom").value,10); if(n>=1&&n<=180&&!S.pre.includes(n)){S.pre.push(n);save();renderSettings();} $("custom").value=""; }
@@ -495,7 +592,7 @@ async function setCity(name,lat,lng,cc,knownTz,manual){
   $("cityMsg").textContent="جارٍ ضبط المدينة…";
   const t = knownTz || await timezoneFor(lat,lng);
   S.city = {name, lat, lng, tz: t || Intl.DateTimeFormat().resolvedOptions().timeZone};
-  S.method = methodForCountry(cc); S.country = cc||null; save();
+  if(S.method!=="Custom") S.method = methodForCountry(cc); S.country = cc||null; save();
   $("results").innerHTML=""; $("q").value="";
   $("cityMsg").textContent = t ? "" : "لم أتمكن من معرفة المنطقة الزمنية فاستخدمت منطقة جهازك.";
   renderSettings(); render();
@@ -716,7 +813,7 @@ async function cmApply(){
   const c=cmMap.getCenter(); $("cmOk").disabled=true;
   if(S.autoCity){ S.autoCity=false; toast("أُوقف التحديث التلقائي لأنك اخترت موقعًا بعينه"); }
   S.city={name:cmData.name||"موقع على الخريطة", lat:c.lat, lng:c.lng, tz:cmData.tz||await timezoneFor(c.lat,c.lng)||approxTz(c.lng)};
-  S.method=methodForCountry(cmData.cc); S.country=cmData.cc; save();
+  if(S.method!=="Custom") S.method=methodForCountry(cmData.cc); S.country=cmData.cc; save();
   $("cmOk").disabled=false; history.back(); render(); renderSettings();
 }
 
@@ -826,7 +923,7 @@ async function autoCheck(force){
     try{ const o=await getJSON(`https://nominatim.openstreetmap.org/reverse?format=json&zoom=10&accept-language=ar&lat=${lat}&lon=${lng}`);
       const a=o.address||{}; name=a.city||a.town||a.village||a.county||a.state||name; cc=a.country_code||null; }catch(e){}
     S.city={name, lat, lng, tz:Intl.DateTimeFormat().resolvedOptions().timeZone};
-    if(cc && cc!==S.country){ S.method=methodForCountry(cc); S.country=cc; }
+    if(cc && cc!==S.country){ if(S.method!=="Custom") S.method=methodForCountry(cc); S.country=cc; }
     save(); render(); renderSettings(); toast("تحدّثت المواقيت إلى "+name);
   }, ()=>{}, {timeout:15000, maximumAge:30*60000});
 }
