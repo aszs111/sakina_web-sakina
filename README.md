@@ -7,3 +7,5 @@
 حساب المواقيت بمكتبة [adhan-js](https://github.com/batoulapps/adhan-js) (رخصة MIT).
 
 **عدّاد الزوار:** GoatCounter، ولوحته https://sakina-web.goatcounter.com
+
+- مواعيد الكسوف والخسوف محسوبة بمحرك [Astronomy Engine](https://github.com/cosinekitty/astronomy) (رخصة MIT، انظر ASTRONOMY-LICENSE).

@@ -9,6 +9,7 @@
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
 <script src="adhan.min.js"></script>
+<script src="astronomy.browser.min.js"></script>
 <link rel="stylesheet" href="leaflet/leaflet.css">
 <script src="leaflet/leaflet.js"></script>
 <style>
@@ -85,6 +86,17 @@
   #trDetail{flex:1;background:var(--card);border-radius:18px;padding:12px;display:flex;flex-direction:column;overflow:hidden}
   .trRow{display:flex;align-items:center;gap:6px;padding:3px 0}
   .dot{width:10px;height:10px;border-radius:50%;flex:none}
+  .eclBtn{gap:10px;font-size:22px;padding:8px 12px}
+  .eclRow{display:flex;gap:12px;align-items:flex-start;background:var(--card);border-radius:16px;margin:6px 14px;padding:10px 12px;cursor:pointer;box-shadow:0 1px 3px rgba(0,0,0,.06)}
+  .eclRow svg{flex:none}
+  .eclRow.past{opacity:.55}
+  .eclN{font-size:21px;color:var(--green-dark)}
+  .eclVis{color:var(--green);font-weight:700;font-size:17px}
+  .eclIn{color:var(--gold);font-size:16px;white-space:nowrap}
+  .eclYear{margin:14px 20px 2px;font-size:24px;font-weight:700;color:var(--gold)}
+  .eclDet{margin-top:6px;border-top:1px solid var(--line);padding-top:6px}
+  .eclDet div{display:flex;justify-content:space-between;font-size:17px}
+  .eclDet p{margin:6px 0 0}
   .later{color:#B3501E}.earlier{color:var(--green)}
   /* خريطة المدينة */
   #cmMap{flex:1;position:relative}
@@ -153,6 +165,10 @@
         تغيّر المواقيت
       </button>
     </div>
+    <button class="qbtn eclBtn" onclick="openEcl()">
+      <span class="eclIc"></span>
+      <span style="flex:1;text-align:right">الكسوف والخسوف<span id="eclNext" class="muted small" style="display:block;font-weight:400"></span></span>
+    </button>
     <div class="card">
       <div class="linkcard"><div class="txt"><h2 style="margin:0">ورد القرآن</h2>
         <div class="muted small" id="wirdInfo"></div></div>
@@ -252,6 +268,19 @@
       <div id="trDetail"></div>
     </div>
     <div class="card" id="trExt"></div>
+  </div>
+</div>
+
+<div id="ecl" class="page hidden">
+  <div class="bar">
+    <button class="iconbtn" onclick="history.back()" aria-label="رجوع"><svg viewBox="0 0 24 24"><path d="M4 11h12.2l-5.6-5.6L12 4l8 8-8 8-1.4-1.4 5.6-5.6H4z"/></svg></button>
+    <h2>الكسوف والخسوف</h2>
+    <button class="iconbtn" onclick="history.back()" aria-label="إغلاق"><svg viewBox="0 0 24 24"><path d="M19 6.4 17.6 5 12 10.6 6.4 5 5 6.4 10.6 12 5 17.6 6.4 19 12 13.4 17.6 19 19 17.6 13.4 12z"/></svg></button>
+  </div>
+  <div style="overflow:auto;flex:1;padding-bottom:24px">
+    <div class="chips" style="margin:8px 14px" id="eclChips"></div>
+    <div id="eclList"></div>
+    <p class="muted small" style="margin:10px 18px">المواعيد محسوبة فلكيًّا لمدينتك حتى سنة ٢١٢٥ بمحرك Astronomy Engine. اضغط على أي حدث لترى أوقاته.</p>
   </div>
 </div>
 
@@ -416,6 +445,7 @@ const BELL = '<svg viewBox="0 0 24 24"><path d="M12 22a2 2 0 0 0 2-2h-4a2 2 0 0 
 let lastMinute = -1;
 
 function render(){
+  try{ const ic=document.querySelector(".eclIc"); if(ic && !ic.innerHTML) ic.innerHTML=eclIcon({type:"lunar",kind:"total"},38); renderEclLine(); }catch(e){}
   if(!S.city){ $("noCity").classList.remove("hidden"); $("homeBody").classList.add("hidden"); return; }
   $("noCity").classList.add("hidden"); $("homeBody").classList.remove("hidden");
   const now = new Date();
@@ -520,6 +550,7 @@ window.addEventListener("popstate", ()=>{
   if(!$("qibla").classList.contains("hidden")) closeQibla(true);
   else if(!$("citymap").classList.contains("hidden")) $("citymap").classList.add("hidden");
   else if(!$("trends").classList.contains("hidden")) $("trends").classList.add("hidden");
+  else if(!$("ecl").classList.contains("hidden")) $("ecl").classList.add("hidden");
   else closeSettings();
 });
 
@@ -702,6 +733,165 @@ function drawQibla(){
   $("qHint").textContent = aligned ? "أنت متجه إلى القبلة" : (rel>0 ? "استدر يمينًا" : "استدر يسارًا");
   if(aligned && !wasAligned && navigator.vibrate) navigator.vibrate(60);
   wasAligned = aligned;
+}
+
+/* ===================== الكسوف والخسوف ===================== */
+// يحسبها محرك Astronomy Engine (رخصة MIT) لأي سنة، مع الرؤية من المدينة المختارة
+const ECL_TO = 2126;
+let eclCache = null;
+function eclKey(){ return S.city ? S.city.lat.toFixed(3)+","+S.city.lng.toFixed(3) : ""; }
+function eclAlt(body, t, obs){ const eq=Astronomy.Equator(body,t,obs,true,true); return Astronomy.Horizon(t,obs,eq.ra,eq.dec,"normal").altitude; }
+/** أول وآخر لحظة يكون فيها الجرم فوق الأفق بين بداية الحدث ونهايته (null إن لم يُرَ) */
+function eclVisibleWindow(body, b, e, obs){
+  const step=5*60000; let first=null, last=null;
+  for(let t=b; t<=e+1; t+=step){ const tt=Math.min(t,e); if(eclAlt(body,new Date(tt),obs)>0){ if(first===null) first=tt; last=tt; } if(tt===e) break; }
+  return first===null ? null : {from:first, to:last};
+}
+function eclCompute(){
+  const obs = new Astronomy.Observer(S.city.lat, S.city.lng, 0);
+  const start = new Date(Date.now() - 3*86400000), out=[];
+  // الخسوف
+  let le = Astronomy.SearchLunarEclipse(start);
+  while(le.peak.date.getUTCFullYear() < ECL_TO){
+    const p=le.peak.date.getTime(), half=(le.kind==="penumbral"?le.sd_penum:le.sd_partial)*60000;
+    const ev={type:"lunar", kind:le.kind, peak:p, begin:p-half, end:p+half, mag:le.obscuration,
+      tb: le.sd_total? p-le.sd_total*60000 : null, te: le.sd_total? p+le.sd_total*60000 : null};
+    ev.vis = eclVisibleWindow("Moon", ev.begin, ev.end, obs);
+    out.push(ev); le = Astronomy.NextLunarEclipse(le.peak);
+  }
+  // الكسوف: العالمي، ثم المحلي لمطابقة الرؤية
+  const local=[]; let ls = Astronomy.SearchLocalSolarEclipse(start, obs);
+  while(ls.peak.time.date.getUTCFullYear() < ECL_TO){ local.push(ls); ls = Astronomy.NextLocalSolarEclipse(ls.peak.time, obs); }
+  let se = Astronomy.SearchGlobalSolarEclipse(start);
+  while(se.peak.date.getUTCFullYear() < ECL_TO){
+    const p=se.peak.date.getTime(), ev={type:"solar", kind:se.kind, peak:p, begin:null, end:null, vis:null};
+    const l = local.find(x=>Math.abs(x.peak.time.date.getTime()-p) < 86400000);
+    if(l){
+      const b=l.partial_begin.time.date.getTime(), e=l.partial_end.time.date.getTime();
+      ev.begin=b; ev.end=e; ev.peak=l.peak.time.date.getTime(); ev.mag=l.obscuration; ev.lkind=l.kind;
+      if(l.total_begin){ ev.tb=l.total_begin.time.date.getTime(); ev.te=l.total_end.time.date.getTime(); }
+      if(l.partial_begin.altitude>0 || l.peak.altitude>0 || l.partial_end.altitude>0) ev.vis = eclVisibleWindow("Sun", b, e, obs);
+    }
+    out.push(ev); se = Astronomy.NextGlobalSolarEclipse(se.peak);
+  }
+  // عبور عطارد والزهرة أمام الشمس
+  ["Mercury","Venus"].forEach(body=>{
+    let tr = Astronomy.SearchTransit(body, start);
+    while(tr.peak.date.getUTCFullYear() < ECL_TO){
+      const ev={type:"transit", kind:body.toLowerCase(), begin:tr.start.date.getTime(), peak:tr.peak.date.getTime(), end:tr.finish.date.getTime()};
+      ev.vis = eclVisibleWindow("Sun", ev.begin, ev.end, obs);
+      out.push(ev); tr = Astronomy.NextTransit(body, tr.peak);
+    }
+  });
+  return out.sort((a,b)=>a.peak-b.peak);
+}
+function eclList(){
+  if(!S.city) return [];
+  if(!eclCache || eclCache.key!==eclKey()) eclCache = {key:eclKey(), list:eclCompute()};
+  return eclCache.list;
+}
+const ECL_NAME = {
+  "solar:total":"كسوف كلي للشمس", "solar:annular":"كسوف حلقي للشمس", "solar:partial":"كسوف جزئي للشمس",
+  "lunar:total":"خسوف كلي للقمر", "lunar:partial":"خسوف جزئي للقمر", "lunar:penumbral":"خسوف شبه الظل للقمر",
+  "transit:mercury":"عبور عطارد أمام الشمس", "transit:venus":"عبور الزهرة أمام الشمس"};
+// إن رُئي الكسوف في المدينة بغير نوعه العالمي (جزئيًّا مثلًا) سُمّي بما يُرى منه
+const eclLocalKind = e => (e.type==="solar" && e.vis && e.lkind) ? e.lkind : e.kind;
+const eclName = e => ECL_NAME[e.type+":"+eclLocalKind(e)];
+/** أيقونات مرسومة خاصة بسكينة، داخل دائرة سماء ليلية */
+let eclIconN=0;
+function eclIcon(e, size=52){
+  const id="ei"+(eclIconN++), k=e.type+":"+e.kind;
+  const sky=`<radialGradient id="${id}s" cx="50%" cy="40%" r="65%"><stop offset="0" stop-color="#1C2C4A"/><stop offset="1" stop-color="#0A1222"/></radialGradient>`;
+  let defs=sky, body="";
+  const stars=`<circle cx="12" cy="14" r=".7" fill="#fff" opacity=".7"/><circle cx="40" cy="10" r=".6" fill="#fff" opacity=".6"/><circle cx="41" cy="40" r=".7" fill="#fff" opacity=".5"/><circle cx="9" cy="36" r=".5" fill="#fff" opacity=".6"/>`;
+  const sun=`<radialGradient id="${id}u" cx="45%" cy="40%" r="60%"><stop offset="0" stop-color="#FFE7A3"/><stop offset=".6" stop-color="#F7A531"/><stop offset="1" stop-color="#E06A12"/></radialGradient>`;
+  const moon=(c1,c2)=>`<radialGradient id="${id}m" cx="40%" cy="38%" r="65%"><stop offset="0" stop-color="${c1}"/><stop offset="1" stop-color="${c2}"/></radialGradient>`;
+  const craters=`<g fill="#000" opacity=".12"><circle cx="20" cy="20" r="3"/><circle cx="29" cy="27" r="4"/><circle cx="21" cy="31" r="2"/><circle cx="31" cy="18" r="1.6"/></g>`;
+  if(k==="solar:total"){
+    defs+=`<radialGradient id="${id}c" r="50%"><stop offset=".55" stop-color="#FFF6DA"/><stop offset=".68" stop-color="#F6E3A8" stop-opacity=".85"/><stop offset="1" stop-color="#F6E3A8" stop-opacity="0"/></radialGradient>`;
+    body=`<circle cx="26" cy="26" r="21" fill="url(#${id}c)"/><circle cx="26" cy="26" r="11.5" fill="#05070C"/>`;
+  } else if(k==="solar:annular"){
+    defs+=sun+`<radialGradient id="${id}g" r="50%"><stop offset=".6" stop-color="#F7A531" stop-opacity=".55"/><stop offset="1" stop-color="#F7A531" stop-opacity="0"/></radialGradient>`;
+    body=`<circle cx="26" cy="26" r="20" fill="url(#${id}g)"/><circle cx="26" cy="26" r="13" fill="url(#${id}u)"/><circle cx="26" cy="26" r="11" fill="#05070C"/>`;
+  } else if(k==="solar:partial"){
+    defs+=sun+`<clipPath id="${id}k"><circle cx="26" cy="26" r="13"/></clipPath>`;
+    body=`<circle cx="26" cy="26" r="13" fill="url(#${id}u)"/><circle cx="33" cy="22" r="12.5" fill="#0B1424" clip-path="url(#${id}k)"/>`;
+  } else if(k==="lunar:total"){
+    defs+=moon("#E0904E","#6E2A12");
+    body=`<circle cx="26" cy="26" r="14.5" fill="#B4552A" opacity=".25"/><circle cx="26" cy="26" r="13" fill="url(#${id}m)"/>`+craters;
+  } else if(k==="lunar:partial"){
+    defs+=moon("#F4F1E8","#A9A69C")+`<clipPath id="${id}k"><circle cx="26" cy="26" r="13"/></clipPath><radialGradient id="${id}d" r="50%"><stop offset=".85" stop-color="#2A120C"/><stop offset="1" stop-color="#5B2716" stop-opacity=".6"/></radialGradient>`;
+    body=`<circle cx="26" cy="26" r="13" fill="url(#${id}m)"/>`+craters+`<circle cx="15" cy="26" r="15" fill="url(#${id}d)" clip-path="url(#${id}k)" opacity=".93"/>`;
+  } else if(k==="lunar:penumbral"){
+    defs+=moon("#F4F1E8","#A9A69C")+`<linearGradient id="${id}p" x1="0" x2="1"><stop offset="0" stop-color="#0A1222" stop-opacity=".7"/><stop offset=".75" stop-color="#0A1222" stop-opacity="0"/></linearGradient>`;
+    body=`<circle cx="26" cy="26" r="13" fill="url(#${id}m)"/>`+craters+`<circle cx="26" cy="26" r="13" fill="url(#${id}p)"/>`;
+  } else {
+    defs+=sun; const r=e.kind==="venus"?2.6:1.5;
+    body=`<circle cx="26" cy="26" r="14" fill="url(#${id}u)"/><circle cx="21" cy="29" r="${r}" fill="#111"/>`;
+  }
+  return `<svg width="${size}" height="${size}" viewBox="0 0 52 52" aria-hidden="true"><defs>${defs}</defs><circle cx="26" cy="26" r="26" fill="url(#${id}s)"/>${stars}${body}</svg>`;
+}
+let eclAll = false, eclOpen = -1;
+function eclLoad(){
+  if(!S.city) return null;
+  if(eclCache && eclCache.key===eclKey()) return eclCache.list;
+  try{ const c=JSON.parse(localStorage.getItem("sakina.ecl")||"null"); if(c && c.key===eclKey() && c.v===1){ eclCache=c; return c.list; } }catch(e){}
+  return null;
+}
+let eclBusy=false;
+function eclEnsure(cb){
+  const l=eclLoad(); if(l){ cb(l); return; }
+  if(eclBusy) return; eclBusy=true;
+  setTimeout(()=>{ const list=eclCompute(); eclBusy=false; eclCache={key:eclKey(), v:1, from:Date.now(), list};
+    try{ localStorage.setItem("sakina.ecl", JSON.stringify(eclCache)); }catch(e){} cb(list); }, 30);
+}
+const eclDate = t => new Intl.DateTimeFormat("ar-u-nu-arab",{weekday:"long",day:"numeric",month:"long",year:"numeric",timeZone:tz()}).format(new Date(t));
+const eclHijri = t => { try{ return new Intl.DateTimeFormat("ar-SA-u-ca-islamic-umalqura-nu-arab",{day:"numeric",month:"long",year:"numeric",timeZone:tz()}).format(new Date(t)); }catch(e){ return ""; } };
+const eclT = t => fmtTime(new Date(t));
+function eclDays(t){ const d=Math.round((t-Date.now())/86400000); return d<=0? (t>Date.now()? "اليوم" : "") : d===1? "غدًا" : d===2? "بعد يومين" : d<=10? `بعد ${arN(d)} أيام` : d<365? `بعد ${arN(d)} يومًا` : ""; }
+function eclRow(e, i){
+  const city=S.city.name, v=e.vis, upcoming=e.end? e.end>Date.now() : e.peak>Date.now();
+  let st = v ? `<div class="eclVis">يُرى في ${city}: ${eclT(v.from)} – ${eclT(v.to)}</div>` : `<div class="muted small">لا يُرى في ${city}</div>`;
+  let det="";
+  if(eclOpen===i){
+    const L=[];
+    if(e.begin){ L.push(["البداية",eclT(e.begin)]); if(e.tb) L.push([e.type==="solar"&&e.lkind==="annular"?"بداية الحلقة":"بداية الكلية",eclT(e.tb)]); L.push(["الذروة",eclT(e.peak)]); if(e.te) L.push([e.type==="solar"&&e.lkind==="annular"?"نهاية الحلقة":"نهاية الكلية",eclT(e.te)]); L.push(["النهاية",eclT(e.end)]); }
+    else L.push(["الذروة (عالميًّا)",eclT(e.peak)]);
+    if(e.mag && v) L.push([e.type==="solar"?"ما يُحجب من الشمس":"ما يغطيه الظل",arN(Math.round(e.mag*100))+"٪"]);
+    if(e.type==="solar" && v && e.lkind && e.lkind!==e.kind) L.push(["في مناطق أخرى",ECL_NAME["solar:"+e.kind].replace(" للشمس","")]);
+    let note="";
+    if(v && e.type==="lunar" && e.begin){ if(v.from>e.begin+6e5) note="يطلع القمر وهو مخسوف. "; if(v.to<e.end-6e5) note+="يغرب القمر قبل انتهاء الخسوف."; }
+    if(v && e.type!=="lunar" && e.begin){ if(v.from>e.begin+6e5) note="تشرق الشمس والكسوف قائم. "; if(v.to<e.end-6e5) note+="تغرب الشمس قبل انتهاء الكسوف."; }
+    if(e.kind==="penumbral") note+=" خسوف شبه الظل خفيف، يصعب تمييزه بالعين.";
+    if(e.type==="solar") note+=" لا تنظر إلى الشمس بعينك المجردة، واستعمل نظارة الكسوف المعتمدة.";
+    det=`<div class="eclDet">`+L.map(([a,b])=>`<div><span class="muted">${a}</span><b>${b}</b></div>`).join("")+(note?`<p class="muted small">${note.trim()}</p>`:"")+`<p class="muted small">الأوقات بتوقيت ${city}.</p></div>`;
+  }
+  return `<div class="eclRow ${upcoming?"":"past"}" onclick="eclOpen=eclOpen===${i}?-1:${i};renderEcl()">${eclIcon({type:e.type,kind:eclLocalKind(e)})}
+    <div style="flex:1;min-width:0"><b class="eclN">${eclName(e)}</b><div class="small">${eclDate(e.peak)}<span class="muted"> — ${eclHijri(e.peak)}</span></div>${st}${det}</div>
+    <span class="eclIn">${upcoming? eclDays(e.begin||e.peak) : ""}</span></div>`;
+}
+function openEcl(){
+  if(!S.city){ openSettings(); return; }
+  $("ecl").classList.remove("hidden"); history.pushState({p:"ecl"},"");
+  renderEcl();
+}
+function renderEcl(){
+  $("eclChips").innerHTML = [[false,"ما يُرى في "+S.city.name],[true,"كل الأحداث في العالم"]].map(([a,l])=>`<button class="chip ${eclAll===a?"sel":""}" onclick="eclAll=${a};eclOpen=-1;renderEcl()">${l}</button>`).join("");
+  const l=eclLoad();
+  if(!l){ $("eclList").innerHTML=`<p class="muted" style="text-align:center;padding:30px">جارٍ حساب المواعيد…</p>`; eclEnsure(()=>renderEcl()); return; }
+  const now=Date.now(); let html="", year=0;
+  l.forEach((e,i)=>{ if((e.end||e.peak)<now-86400000) return; if(!eclAll && !e.vis) return;
+    const y=+new Intl.DateTimeFormat("en",{year:"numeric",timeZone:tz()}).format(new Date(e.peak));
+    if(y!==year){ year=y; html+=`<div class="eclYear">${arN(y).replace(/٬/g,"")}</div>`; }
+    html+=eclRow(e,i); });
+  $("eclList").innerHTML = html || `<p class="muted" style="text-align:center">لا شيء</p>`;
+}
+/** سطر الحدث القادم المرئي في الشاشة الرئيسية */
+function renderEclLine(){
+  const el=$("eclNext"); if(!el) return;
+  const l=eclLoad(); if(!l){ el.textContent=""; if(S.city) eclEnsure(()=>renderEclLine()); return; }
+  const n=l.find(e=>e.vis && e.kind!=="penumbral" && e.vis.to>Date.now());
+  el.textContent = n? `القادم في ${S.city.name}: ${eclName(n)} ${eclDays(n.vis.from)||("في "+new Intl.DateTimeFormat("ar-u-nu-arab",{month:"long",year:"numeric",timeZone:tz()}).format(new Date(n.peak)))}` : "";
 }
 
 /* ===================== تغيّر المواقيت ===================== */

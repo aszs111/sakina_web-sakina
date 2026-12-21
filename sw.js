@@ -1,6 +1,6 @@
 // تخزين ملفات الصفحة لتعمل دون إنترنت (المواقيت تُحسب على الجهاز)
-const CACHE = "sakina-v5";
-const FILES = ["./", "index.html", "adhan.min.js", "manifest.json", "icon-192.png", "icon-512.png", "markazi.ttf", "calligraphy.ttf", "leaflet/leaflet.js", "leaflet/leaflet.css"];
+const CACHE = "sakina-v6";
+const FILES = ["./", "index.html", "adhan.min.js", "astronomy.browser.min.js", "manifest.json", "icon-192.png", "icon-512.png", "markazi.ttf", "calligraphy.ttf", "leaflet/leaflet.js", "leaflet/leaflet.css"];
 self.addEventListener("install", e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting())));
 self.addEventListener("activate", e => e.waitUntil(
   caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())
