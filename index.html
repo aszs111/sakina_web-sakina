@@ -512,9 +512,18 @@ async function searchCity(){
 }
 function pick(i){ const o=window._res[i]; setCity(o.name||o.display_name.split(",")[0], +o.lat, +o.lon, o.address&&o.address.country_code); }
 function esc(s){ return String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
+// شرح سبب تعذّر الموقع، مع البدائل
+function geoFail(err){
+  const msg = (err && err.code===1)
+    ? "لم يُمنح إذن الموقع. إن ظهرت رسالة «يتعذّر على الموقع الإلكتروني طلب الإذن» فأغلق أي نافذة عائمة من تطبيق آخر (فقاعات المحادثة، أو مخفف الضوء الأزرق، أو مسجّل الشاشة) ثم حاول مرة أخرى. ويمكنك بدلًا من ذلك البحث عن مدينتك أو اختيارها من الخريطة."
+    : "تعذّر تحديد موقعك الآن. تأكد أن خدمة الموقع مفعّلة في الجوال، أو ابحث عن مدينتك، أو اخترها من الخريطة.";
+  $("cityMsg").textContent = msg;
+  toast("تعذّر تحديد الموقع — اختر مدينتك بالبحث أو من الخريطة");
+  if($("settings").classList.contains("hidden") && !S.city){ openSettings(); $("cityMsg").textContent = msg; }
+}
 function useGps(manual){
-  if(!navigator.geolocation){ $("cityMsg").textContent="المتصفح لا يدعم تحديد الموقع"; return; }
-  $("cityMsg").textContent="جارٍ تحديد موقعك…";
+  if(!navigator.geolocation){ $("cityMsg").textContent="المتصفح لا يدعم تحديد الموقع، فابحث عن مدينتك أو اخترها من الخريطة"; return; }
+  $("cityMsg").textContent="جارٍ تحديد موقعك…"; if(!S.city) toast("جارٍ تحديد موقعك…");
   navigator.geolocation.getCurrentPosition(async pos=>{
     const {latitude:lat, longitude:lng} = pos.coords;
     let name="موقعي الحالي", cc=null;
@@ -523,7 +532,7 @@ function useGps(manual){
       const a = o.address||{}; name = a.city||a.town||a.village||a.county||a.state||name; cc=a.country_code;
     }catch(e){}
     await setCity(name, lat, lng, cc, Intl.DateTimeFormat().resolvedOptions().timeZone, manual===true);
-  }, ()=>{ $("cityMsg").textContent="تعذّر تحديد الموقع — اسمح للمتصفح بالوصول إلى الموقع"; }, {enableHighAccuracy:false, timeout:15000});
+  }, err=>{ geoFail(err); }, {enableHighAccuracy:false, timeout:15000});
 }
 
 /* ===================== القبلة ===================== */
@@ -802,7 +811,10 @@ function checkLinks(){
 /* ===================== التحديث التلقائي حسب الموقع ===================== */
 async function autoCheck(force){
   if(!S.autoCity || !navigator.geolocation) return;
-  if(!force && navigator.permissions){ try{ const st=await navigator.permissions.query({name:"geolocation"}); if(st.state!=="granted" && S.city) return; }catch(e){} }
+  if(!force){
+    if(!navigator.permissions) return;
+    try{ const st=await navigator.permissions.query({name:"geolocation"}); if(st.state!=="granted") return; }catch(e){ return; }
+  }
   navigator.geolocation.getCurrentPosition(async pos=>{
     const {latitude:lat, longitude:lng}=pos.coords;
     if(S.city){
