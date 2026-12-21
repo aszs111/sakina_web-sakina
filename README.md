@@ -5,3 +5,5 @@
 يمكن تثبيتها على الشاشة الرئيسية من قائمة المتصفح («إضافة إلى الشاشة الرئيسية»)، وتعمل دون إنترنت بعد أول فتح.
 
 حساب المواقيت بمكتبة [adhan-js](https://github.com/batoulapps/adhan-js) (رخصة MIT).
+
+**عدّاد الزوار:** GoatCounter، ولوحته https://sakina-web.goatcounter.com
