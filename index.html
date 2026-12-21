@@ -94,7 +94,11 @@
   #cmMe{position:absolute;bottom:12px;left:12px;z-index:500;background:#fff;color:var(--green);border:0;border-radius:16px;padding:8px 14px;box-shadow:0 2px 6px rgba(0,0,0,.25);cursor:pointer}
   #cmPanel{background:var(--card);border-radius:20px 20px 0 0;padding:14px 16px calc(env(safe-area-inset-bottom) + 14px);box-shadow:0 -2px 10px rgba(0,0,0,.08)}
   .times6{display:flex;justify-content:space-between;text-align:center;margin-top:6px}
-  .times6 div{flex:1;font-size:17px}.times6 b{display:block;color:var(--green-dark);font-size:18px}
+  .times6 div{flex:1;font-size:17px}
+  .prog{height:10px;background:#EFE9DC;border-radius:6px;overflow:hidden;margin:6px 0}
+  .prog i{display:block;height:100%;border-radius:6px}
+  .linkcard{display:flex;align-items:center;gap:10px}
+  .linkcard .txt{flex:1}.times6 b{display:block;color:var(--green-dark);font-size:18px}
   /* شاشة القبلة */
   #qibla{position:fixed;inset:0;background:var(--green-dark);color:#fff;z-index:20;display:flex;flex-direction:column;
     align-items:center;padding:calc(env(safe-area-inset-top) + 10px) 16px calc(env(safe-area-inset-bottom) + 16px);transition:background .3s}
@@ -150,6 +154,19 @@
       </button>
     </div>
     <div class="card">
+      <div class="linkcard"><div class="txt"><h2 style="margin:0">ورد القرآن</h2>
+        <div class="muted small" id="wirdInfo"></div></div>
+        <button class="btn" onclick="openWird()">أكمل وردك</button></div>
+      <div id="wirdProg"></div>
+      <div class="muted small" id="wirdBm"></div>
+    </div>
+    <div class="card">
+      <div class="linkcard"><div class="txt"><h2 style="margin:0">سُبحة</h2>
+        <div class="muted small" id="subhaInfo"></div></div>
+        <button class="btn outline" onclick="openSubha(true)">أذكار الصلاة</button>
+        <button class="btn outline" onclick="openSubha(false)">السبحة</button></div>
+    </div>
+    <div class="card">
       <h2>مواقيت اليوم</h2>
       <div id="list"></div>
       <div class="muted small" id="methodLine" style="margin-top:6px"></div>
@@ -162,6 +179,7 @@
 </main>
 
 <main id="settings" class="hidden">
+  <div class="card" id="linkSettings"></div>
   <div class="card">
     <h2>المدينة</h2>
     <div id="sCity" style="color:var(--green);font-weight:600;font-size:23px"></div>
@@ -365,6 +383,7 @@ function render(){
       <div class="n">${r.name}</div><div class="t">${fmtTime(r.time)}</div>
       <button class="bell ${on?"on":""}" onclick="toggleBell('${r.key}')" aria-label="تنبيه ${r.name}">${BELL}</button></div>`;
   }).join("");
+  renderLinks();
   $("methodLine").textContent = (METHODS.find(m=>m[0]===S.method)||["",S.method])[1] + (S.hanafi?" — العصر حنفي":"");
   tickCount();
 }
@@ -449,6 +468,7 @@ window.addEventListener("popstate", ()=>{
 });
 
 function renderSettings(){
+  renderLinkSettings();
   $("sCity").textContent = S.city ? S.city.name : "لم تُختر مدينة بعد";
   $("sTz").textContent = S.city ? "المنطقة الزمنية: " + S.city.tz : "";
   $("method").innerHTML = METHODS.map(([k,v])=>`<option value="${k}" ${k===S.method?"selected":""}>${v}</option>`).join("");
@@ -691,6 +711,94 @@ async function cmApply(){
   $("cmOk").disabled=false; history.back(); render(); renderSettings();
 }
 
+/* ===================== الربط بمثاني وسبحة (النطاق نفسه aszs111.github.io) ===================== */
+const MATHANI = "../quran-web/", SUBHA = "../subha-web/";
+const SURAHS = ["الفاتحة","البقرة","آل عمران","النساء","المائدة","الأنعام","الأعراف","الأنفال","التوبة","يونس","هود","يوسف","الرعد","إبراهيم","الحجر","النحل","الإسراء","الكهف","مريم","طه","الأنبياء","الحج","المؤمنون","النور","الفرقان","الشعراء","النمل","القصص","العنكبوت","الروم","لقمان","السجدة","الأحزاب","سبأ","فاطر","يس","الصافات","ص","الزمر","غافر","فصلت","الشورى","الزخرف","الدخان","الجاثية","الأحقاف","محمد","الفتح","الحجرات","ق","الذاريات","الطور","النجم","القمر","الرحمن","الواقعة","الحديد","المجادلة","الحشر","الممتحنة","الصف","الجمعة","المنافقون","التغابن","الطلاق","التحريم","الملك","القلم","الحاقة","المعارج","نوح","الجن","المزمل","المدثر","القيامة","الإنسان","المرسلات","النبأ","النازعات","عبس","التكوير","الانفطار","المطففين","الانشقاق","البروج","الطارق","الأعلى","الغاشية","الفجر","البلد","الشمس","الليل","الضحى","الشرح","التين","العلق","القدر","البينة","الزلزلة","العاديات","القارعة","التكاثر","العصر","الهمزة","الفيل","قريش","الماعون","الكوثر","الكافرون","النصر","المسد","الإخلاص","الفلق","الناس"];
+const LDEF = {wirdOn:false, wirdMode:"prayer", wirdPrayer:"fajr", wirdOff:15, wirdTime:"21:00", adhkarOn:false, adhkarOff:25};
+for(const k in LDEF) if(S[k]===undefined) S[k]=LDEF[k];
+const readLS = k => { try{ const v=localStorage.getItem(k); return v===null?null:JSON.parse(v); }catch(e){ return null; } };
+const isoDay = (d=new Date()) => { const z=n=>String(n).padStart(2,"0"); return `${d.getFullYear()}-${z(d.getMonth()+1)}-${z(d.getDate())}`; };
+
+// إحصاءات ورد «مثاني» بالطريقة نفسها التي يحسبها بها (الصفحة مقروءة بعد ٢٠ ثانية)
+function mathaniWird(){
+  const P = readLS("wirdPlan"), log = readLS("wirdLog") || {};
+  if(!P) return null;
+  const first = new Map();
+  for(const d of Object.keys(log).sort()){ if(d < P.start) continue;
+    for(const [p,secs] of Object.entries(log[d].pages||{})) if(secs>=20 && !first.has(+p)) first.set(+p,d); }
+  const t = isoDay(), target = Math.ceil(604/P.days);
+  const today = [...first.values()].filter(x=>x===t).length;
+  return {target, today, read:first.size};
+}
+function openWird(){ location.href = MATHANI + "?wird=1"; }
+function openSubha(salah){ location.href = SUBHA + (salah ? "?adhkar=salah" : ""); }
+function subhaToday(){
+  const st = readLS("subha.state"); if(!st || !st.adhkar) return null;
+  const ep = Math.floor((Date.now() - new Date().getTimezoneOffset()*60000)/86400000);
+  return st.adhkar.reduce((a,d)=> a + (d.day===ep ? (d.today||0) : 0), 0);
+}
+function renderLinks(){
+  const w = mathaniWird(), bm = readLS("bookmark");
+  if(w){
+    const pct = Math.min(100, Math.round(w.today / w.target * 100));
+    const col = w.today>=w.target ? "#2F8A6E" : w.today>=w.target*2/3 ? "#E08A2E" : "#C2564C";
+    $("wirdInfo").textContent = w.today>=w.target ? `أتممت ورد اليوم (${arN(w.today)} صفحة) — تقبّل الله` : `اليوم ${arN(w.today)} من ${arN(w.target)} صفحة`;
+    $("wirdProg").innerHTML = `<div class="prog"><i style="width:${pct}%;background:${col}"></i></div>`;
+  } else {
+    $("wirdInfo").textContent = "لم تبدأ خطة ورد في «مثاني» على هذا الجهاز";
+    $("wirdProg").innerHTML = "";
+  }
+  $("wirdBm").textContent = Array.isArray(bm) ? `علامة الوقوف: سورة ${SURAHS[bm[0]-1]||""} — الآية ${arN(bm[1])}` : "";
+  const sb = subhaToday();
+  $("subhaInfo").textContent = sb===null ? "مسبحة الذكر" : `تسبيحك اليوم: ${arN(sb)}`;
+}
+const PRN = {fajr:"الفجر",dhuhr:"الظهر",asr:"العصر",maghrib:"المغرب",isha:"العشاء"};
+function renderLinkSettings(){
+  const chips = (arr, cur, fn) => arr.map(([v,l])=>`<button class="chip ${cur===v?"sel":""}" onclick="${fn}(${JSON.stringify(v).replace(/"/g,"&quot;")})">${l}</button>`).join("");
+  $("linkSettings").innerHTML = `
+    <div class="switch"><div class="txt"><h2 style="margin:0">تنبيه الورد اليومي</h2>
+      <div class="muted small">يذكّرك بإكمال وردك، والضغط عليه يفتح «مثاني» على علامة الوقوف.</div></div>
+      <input type="checkbox" ${S.wirdOn?"checked":""} onchange="S.wirdOn=this.checked;save();renderLinkSettings();unlockAudio(true)"></div>
+    ${S.wirdOn ? `<div class="chips">${chips([["prayer","بعد صلاة"],["time","وقت محدد"]], S.wirdMode, "setL('wirdMode',")}</div>
+      ${S.wirdMode==="prayer" ? `<div class="chips">${chips(Object.entries(PRN), S.wirdPrayer, "setL('wirdPrayer',")}</div>
+        <div class="muted small">بعد الصلاة بـ (دقائق)</div><div class="chips">${chips([5,10,15,20,30,45,60].map(m=>[m,arN(m)]), S.wirdOff, "setL('wirdOff',")}</div>`
+      : `<input type="time" value="${S.wirdTime}" onchange="setL('wirdTime',this.value)" style="width:auto">`}` : ""}
+    <hr>
+    <div class="switch"><div class="txt"><h2 style="margin:0">تذكير أذكار ما بعد الصلاة</h2>
+      <div class="muted small">بعد كل صلاة يفتح «سبحة» على سبحان الله ٣٣ ثم الحمد لله ٣٣ ثم الله أكبر ٣٣.</div></div>
+      <input type="checkbox" ${S.adhkarOn?"checked":""} onchange="S.adhkarOn=this.checked;save();renderLinkSettings();unlockAudio(true)"></div>
+    ${S.adhkarOn ? `<div class="muted small">بعد الأذان بـ (دقائق) — وقت الإقامة والصلاة</div><div class="chips">${chips([10,15,20,25,30,35,40].map(m=>[m,arN(m)]), S.adhkarOff, "setL('adhkarOff',")}</div>` : ""}
+    <div class="note">التنبيهان يعملان ما دامت صفحة «سكينة» مفتوحة. وللتنبيه والجوال مقفل استخدم تطبيق أندرويد.</div>`;
+}
+function setL(k,v){ S[k]=v; save(); renderLinkSettings(); }
+// موعد تنبيه الورد اليوم (ملي ثانية) أو null
+function wirdTimeToday(){
+  if(!S.wirdOn || !S.city) return null;
+  if(S.wirdMode==="prayer"){ const r=dayTimes(0).find(x=>x.key===S.wirdPrayer); return r ? +r.time + S.wirdOff*60000 : null; }
+  const [h,m]=S.wirdTime.split(":").map(Number); const d=new Date(); d.setHours(h,m,0,0); return +d;
+}
+function notifyLink(title, body, url){
+  beep(false); toast(title);
+  if("Notification" in window && Notification.permission==="granted"){
+    try{ const n=new Notification(title,{body, icon:"icon-192.png"}); n.onclick=()=>{ window.focus(); location.href=url; }; }catch(e){}
+  }
+}
+function checkLinks(){
+  const now = Date.now();
+  const wt = wirdTimeToday();
+  if(wt && now>=wt && now-wt<60000 && !fired.has("wird@"+wt)){
+    fired.add("wird@"+wt);
+    const w = mathaniWird();
+    if(!w || w.today < w.target) notifyLink("حان وقت وردك من القرآن", "اضغط لتكمل من علامة الوقوف في «مثاني»", MATHANI+"?wird=1");
+  }
+  if(S.adhkarOn && S.city){
+    for(const r of dayTimes(0)){ if(r.key==="sunrise") continue;
+      const t = +r.time + S.adhkarOff*60000, id = "adhkar@"+t;
+      if(now>=t && now-t<60000 && !fired.has(id)){ fired.add(id); notifyLink("أذكار ما بعد صلاة "+r.name, "اضغط لتفتح «سبحة»", SUBHA+"?adhkar=salah"); }
+    }
+  }
+}
+
 /* ===================== التحديث التلقائي حسب الموقع ===================== */
 async function autoCheck(force){
   if(!S.autoCity || !navigator.geolocation) return;
@@ -714,7 +822,9 @@ async function autoCheck(force){
 /* ===================== التشغيل ===================== */
 render();
 autoCheck(false);
-setInterval(()=>{ tickCount(); checkAlerts(); }, 1000);
+setInterval(()=>{ tickCount(); checkAlerts(); checkLinks(); }, 1000);
+// عند الرجوع من «مثاني» أو «سبحة» تتحدث البطاقتان
+document.addEventListener("visibilitychange", ()=>{ if(document.visibilityState==="visible" && S.city) renderLinks(); });
 if("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(()=>{});
 </script>
 </body>

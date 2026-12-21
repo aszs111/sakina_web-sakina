@@ -1,5 +1,5 @@
 // تخزين ملفات الصفحة لتعمل دون إنترنت (المواقيت تُحسب على الجهاز)
-const CACHE = "sakina-v2";
+const CACHE = "sakina-v3";
 const FILES = ["./", "index.html", "adhan.min.js", "manifest.json", "icon-192.png", "icon-512.png", "markazi.ttf", "calligraphy.ttf", "leaflet/leaflet.js", "leaflet/leaflet.css"];
 self.addEventListener("install", e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting())));
 self.addEventListener("activate", e => e.waitUntil(
