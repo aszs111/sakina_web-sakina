@@ -509,7 +509,7 @@ function beep(atTime){
     t += len + gap;
   }
 }
-function minutesText(m){ if(m===1)return"دقيقة"; if(m===2)return"دقيقتان"; if(m>=3&&m<=10)return m+" دقائق"; if(m===60)return"ساعة"; return m+" دقيقة"; }
+function minutesText(m){ if(m===1)return"دقيقة"; if(m===2)return"دقيقتان"; if(m>=3&&m<=10)return arN(m)+" دقائق"; if(m===60)return"ساعة"; return arN(m)+" دقيقة"; }
 
 const fired = new Set(JSON.parse(sessionStorage.getItem("fired")||"[]"));
 function checkAlerts(){
